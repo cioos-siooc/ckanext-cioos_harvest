@@ -70,7 +70,7 @@
     "contact-email": "info@cmar.ca",
     "coupled-resource": "[]",
     "guid": "ca.cioos_439a887e-81bd-423e-9f0d-bf0f259364be",
-    "licence": "Licence",
+    "licence": "{\"en\": \"Licence\", \"fr\": \"Licence\"}",
     "metadata-date": "2022-06-22T18:33:46.410Z",
     "responsible-party": "[{\"name\": \"Centre for Marine Applied Research (CMAR)\", \"roles\": [\"custodian\"]}]",
     "spatial-data-service-type": "",

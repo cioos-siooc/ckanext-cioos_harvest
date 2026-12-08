@@ -118,7 +118,7 @@
     "contact-email": "raphael.mabit@gmail.com",
     "coupled-resource": "[]",
     "guid": "ca.cioos_73bd6579-fa69-4907-ae01-47bbd851252f",
-    "licence": "Not to be used for navigational purposes",
+    "licence": "{\"en\": \"Not to be used for navigational purposes\", \"fr\": \"Ne pas utiliser pour la navigation\"}",
     "metadata-date": "2026-07-07T19:38:00.584Z",
     "responsible-party": "[{\"name\": \"Rimouski Marine Sciences Institute\", \"roles\": [\"custodian\", \"owner\", \"author\", \"distributor\"]}, {\"name\": \"\", \"roles\": [\"custodian\", \"owner\", \"distributor\"]}]",
     "spatial-data-service-type": "",
