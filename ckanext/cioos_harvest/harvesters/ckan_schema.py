@@ -20,12 +20,86 @@ from ckanext.cioos_harvest.harvesters.base import (
     ContentNotFoundError,
     RemoteResourceError,
     SearchError,
+    from_json,
     get_extra,
+    sanitize_tag,
 )
+from ckanext.cioos_harvest.harvesters.canwin import map_canwin_fields
+from ckanext.cioos_harvest.harvesters.eov_keywords import eovs_from_keywords
+from ckanext.cioos_harvest.harvesters.open_canada import map_open_canada_fields
 from ckanext.harvest.harvesters.base import HarvesterBase
 from ckanext.harvest.model import HarvestObject
 
 log = logging.getLogger(__name__)
+
+
+def clean_keywords(keywords):
+    """Sanitize ``{lang: [tag, ...]}`` keywords for CKAN's tag validator.
+
+    Other CKANs allow characters ours rejects (``:``, ``/``, ``>``), which
+    would otherwise fail the whole dataset. Empty and duplicate tags left
+    after sanitizing are dropped.
+    """
+    if not isinstance(keywords, dict):
+        return keywords
+    return {
+        lang: list(dict.fromkeys(filter(None, map(sanitize_tag, tags))))
+        for lang, tags in keywords.items()
+    }
+
+
+def remote_keywords(package_dict):
+    """The remote package's keywords as a fluent ``{lang: [tag, ...]}`` dict.
+
+    A remote ``keywords`` dict (or JSON-encoded dict) is kept. A plain comma-separated string (e.g. a
+    legacy CanWIN ``keywords`` extra, lifted because the CIOOS schema has a
+    ``keywords`` field) is split; otherwise the remote tags are used. The same
+    list goes under ``en`` and ``fr``, as remote CKANs rarely say which
+    language a tag is in.
+    """
+    keywords = from_json(package_dict.get("keywords"))
+    if isinstance(keywords, dict) and keywords:
+        return keywords
+    if isinstance(keywords, str) and keywords.strip():
+        tags = [k.strip() for k in keywords.split(",") if k.strip()]
+    else:
+        tags = [
+            x.get("name") or x.get("display_name") for x in package_dict.get("tags", [])
+        ]
+    return {"en": tags, "fr": list(tags)}
+
+
+def _positions(coordinates):
+    """Yield every ``[lon, lat]`` position in nested GeoJSON coordinates."""
+    if coordinates and isinstance(coordinates[0], (int, float)):
+        yield coordinates
+        return
+    for item in coordinates or []:
+        yield from _positions(item)
+
+
+def bbox_from_spatial(spatial):
+    """GeoJSON geometry (dict or JSON string) -> the CIOOS ``bbox-*`` fields,
+    or ``{}`` if it has no coordinates."""
+    if isinstance(spatial, str):
+        try:
+            spatial = json.loads(spatial)
+        except ValueError:
+            return {}
+    if not isinstance(spatial, dict):
+        return {}
+    geometries = spatial.get("geometries") or [spatial]
+    positions = [p for g in geometries for p in _positions(g.get("coordinates"))]
+    if not positions:
+        return {}
+    lons = [p[0] for p in positions]
+    lats = [p[1] for p in positions]
+    return {
+        "bbox-west-long": str(min(lons)),
+        "bbox-east-long": str(max(lons)),
+        "bbox-south-lat": str(min(lats)),
+        "bbox-north-lat": str(max(lats)),
+    }
 
 
 class CIOOSCKANSchemaHarvester(HarvesterBase):
@@ -196,6 +270,12 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     "groups_filter_include and groups_filter_exclude"
                 )
 
+            remote_dataset_types = config_obj.get("remote_dataset_types", [])
+            if not isinstance(remote_dataset_types, list) or not all(
+                isinstance(t, str) and t.strip() for t in remote_dataset_types
+            ):
+                raise ValueError("remote_dataset_types must be a list of strings")
+
             if "user" in config_obj:
                 # Check if user exists
                 context = {"model": model, "user": toolkit.c.user}
@@ -253,6 +333,12 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
             fq_terms.extend(
                 "-groups:%s" % group_name for group_name in groups_filter_exclude
             )
+
+        # Remote CKANs with several scheming types (e.g. CanWIN's projects,
+        # publications and instruments) return them all from package_search.
+        remote_dataset_types = self.config.get("remote_dataset_types", [])
+        if remote_dataset_types:
+            fq_terms.append("+dataset_type:(%s)" % " OR ".join(remote_dataset_types))
 
         # Ideally we can request from the remote CKAN only those datasets
         # modified since the last completely successful harvest.
@@ -457,6 +543,9 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
             if package_dict.get("type") == "harvest":
                 log.warning("Remote dataset is a harvest source, ignoring...")
                 return True
+
+            # Before the remote groups are dropped: it reads EOVs from them.
+            map_canwin_fields(package_dict)
 
             # Set default tags if needed
             default_tags = self.config.get("default_tags", [])
@@ -670,6 +759,9 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     extras_not_in_schema.append(extra)
 
             package_dict["extras"] = extras_not_in_schema
+            map_open_canada_fields(package_dict)
+            if not package_dict.get("bbox-north-lat"):
+                package_dict.update(bbox_from_spatial(package_dict.get("spatial")))
 
             package_type = self.config.get(
                 "force_package_type",
@@ -701,17 +793,16 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     "fr": package_dict.get("notes", "Not Available"),
                 }
 
-            if not package_dict.get("keywords"):
-                package_dict["keywords"] = {
-                    "en": [
-                        x.get("name") or x.get("display_name")
-                        for x in package_dict.get("tags", [])
-                    ],
-                    "fr": [
-                        x.get("name") or x.get("display_name")
-                        for x in package_dict.get("tags", [])
-                    ],
-                }
+            package_dict["keywords"] = remote_keywords(package_dict)
+
+            # Before clean_keywords: it strips the ">" and "/" that
+            # eovs_from_keywords splits keyword paths on.
+            if not package_dict.get("eov"):
+                package_dict["eov"] = eovs_from_keywords(package_dict["keywords"]) or [
+                    "other"
+                ]
+
+            package_dict["keywords"] = clean_keywords(package_dict["keywords"])
 
             if not package_dict.get("cited-responsible-party"):
                 crp = []
@@ -732,21 +823,17 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                             "individual-name": x.get("name"),
                             "organisation-name": org.get("title"),
                             "contact-info_email": x.get("email"),
-                            "role": x.get("role"),
+                            "role": [x["role"]] if x.get("role") else [],
                         }
                     )
-                package_dict["cited-responsible-party"] = json.dumps(crp)
+                package_dict["cited-responsible-party"] = crp
 
             if not package_dict.get("metadata-point-of-contact"):
-                package_dict["metadata-point-of-contact"] = json.dumps(
-                    [
-                        x
-                        for x in json.loads(
-                            package_dict.get("cited-responsible-party", "[]")
-                        )
-                        if x.get("role") == "pointOfContact"
-                    ]
-                )
+                package_dict["metadata-point-of-contact"] = [
+                    x
+                    for x in package_dict["cited-responsible-party"]
+                    if "pointOfContact" in x.get("role", [])
+                ]
 
             if not package_dict.get("frequency-of-update"):
                 package_dict["frequency-of-update"] = "unknown"
@@ -756,16 +843,11 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     "resource_status", "onGoing"
                 )
 
-            if not package_dict.get("eov"):
-                package_dict["eov"] = "other"
-
             if not package_dict.get("dataset-reference-date"):
-                package_dict["dataset-reference-date"] = json.dumps(
-                    [
-                        {"type": x.get("type"), "value": x.get("date")}
-                        for x in package_dict.get("dates", [])
-                    ]
-                )
+                package_dict["dataset-reference-date"] = [
+                    {"type": x.get("type"), "value": x.get("date")}
+                    for x in package_dict.get("dates", [])
+                ]
 
             license_mapping = self.config.get("license_mapping", {})
             license_id = package_dict.get("license_id")

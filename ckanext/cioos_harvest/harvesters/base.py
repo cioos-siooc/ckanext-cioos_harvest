@@ -165,6 +165,7 @@ def flatten_composite_keys(obj, _new_obj=None, _keys=None):
 _TAG_REPLACEMENTS = [
     ("\u2013", "-"),  # en dash  →  hyphen
     ("\u2014", "-"),  # em dash  →  hyphen
+    ("\u2011", "-"),  # non-breaking hyphen  →  hyphen
     ("&", "and"),
     (":", " -"),
 ]
