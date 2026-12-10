@@ -90,6 +90,7 @@ EOV_KEYWORDS = {
         "température de surface de la mer",
     ],
     "subSurfaceSalinity": [
+        "subsurface salinity",
         "salinity",
         "water salinity",
         "conductivity",
@@ -97,6 +98,7 @@ EOV_KEYWORDS = {
         "conductivité",
     ],
     "subSurfaceTemperature": [
+        "subsurface temperature",
         "water temperature",
         "ocean temperature",
         "bottom temperature",
@@ -108,6 +110,7 @@ EOV_KEYWORDS = {
     ],
     "surfaceCurrents": ["surface currents", "courants de surface"],
     "subSurfaceCurrents": [
+        "subsurface currents",
         "ocean currents",
         "currents",
         "current velocity",
@@ -149,6 +152,7 @@ EOV_KEYWORDS = {
         "ichtyoplancton",
     ],
     "fishAbundanceAndDistribution": [
+        "fish abundance and distribution",
         "fish",
         "fish abundance",
         "fish distribution",
@@ -173,6 +177,7 @@ EOV_KEYWORDS = {
         "oiseaux marins",
     ],
     "marineMammalsAbundanceAndDistribution": [
+        "marine mammal abundance and distribution",
         "marine mammals",
         "whales",
         "cetaceans",
@@ -218,6 +223,7 @@ EOV_KEYWORDS = {
         "éponges",
     ],
     "microbeBiomassAndDiversity": [
+        "microbe biomass and diversity",
         "microbes",
         "bacteria",
         "archaea",
@@ -242,6 +248,7 @@ EOV_KEYWORDS = {
         "microplastiques",
     ],
     "oceanBottomPressure": ["bottom pressure", "pression au fond"],
+    "transientTracers": ["transient tracers", "traceurs transitoires"],
 }
 
 _ARTICLE = re.compile(r"^(?:la |le |les |l')")
