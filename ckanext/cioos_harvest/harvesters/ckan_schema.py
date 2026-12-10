@@ -20,6 +20,7 @@ from ckanext.cioos_harvest.harvesters.base import (
     ContentNotFoundError,
     RemoteResourceError,
     SearchError,
+    from_json,
     get_extra,
     sanitize_tag,
 )
@@ -52,6 +53,28 @@ _OPEN_CANADA_FREQUENCY = {
     "P3M": "quarterly",
     "P6M": "biannually",
     "P1Y": "annually",
+}
+# CanWIN (DataCite-style) codes -> CIOOS (ISO 19115) codes.
+_CANWIN_PROGRESS = {
+    "Complete": "completed",
+    "In Progress": "onGoing",
+    "Planned": "planned",
+}
+_CANWIN_FREQUENCY = {
+    "Not planned": "notPlanned",
+    "As needed": "asNeeded",
+    "Continual": "continual",
+    "Irregular": "irregular",
+    "Unknown": "unknown",
+    "Daily": "daily",
+    "Weekly": "weekly",
+    "Monthly": "monthly",
+    "Annually": "annually",
+}
+_CANWIN_DATE_TYPE = {
+    "Created": "creation",
+    "Issued": "publication",
+    "Updated": "revision",
 }
 _CIOOS_ROLES = {
     "author",
@@ -124,6 +147,27 @@ def clean_keywords(keywords):
         lang: list(dict.fromkeys(filter(None, map(sanitize_tag, tags))))
         for lang, tags in keywords.items()
     }
+
+
+def remote_keywords(package_dict):
+    """The remote package's keywords as a fluent ``{lang: [tag, ...]}`` dict.
+
+    A remote ``keywords`` dict (or JSON-encoded dict) is kept. A plain comma-separated string (e.g. a
+    legacy CanWIN ``keywords`` extra, lifted because the CIOOS schema has a
+    ``keywords`` field) is split; otherwise the remote tags are used. The same
+    list goes under ``en`` and ``fr``, as remote CKANs rarely say which
+    language a tag is in.
+    """
+    keywords = from_json(package_dict.get("keywords"))
+    if isinstance(keywords, dict) and keywords:
+        return keywords
+    if isinstance(keywords, str) and keywords.strip():
+        tags = [k.strip() for k in keywords.split(",") if k.strip()]
+    else:
+        tags = [
+            x.get("name") or x.get("display_name") for x in package_dict.get("tags", [])
+        ]
+    return {"en": tags, "fr": list(tags)}
 
 
 def _positions(coordinates):
@@ -216,6 +260,112 @@ def map_open_canada_fields(package_dict):
         ]
         if dates:
             package_dict["dataset-reference-date"] = dates
+
+
+def _canwin_party(name, affiliation, email, orcid, role):
+    """A CanWIN creator/contributor -> a CIOOS responsible-party dict."""
+    party = {
+        "individual-name": name,
+        "organisation-name": affiliation or "",
+        "contact-info_email": email or "",
+        "role": [role],
+    }
+    if orcid:
+        party.update(
+            {
+                "individual-uri_authority": "ORCID",
+                "individual-uri_code-space": "orcid.org",
+                "individual-uri_code": orcid,
+            }
+        )
+    return party
+
+
+def map_canwin_fields(package_dict):
+    """Map CanWIN (canwin-datahub.ad.umanitoba.ca) fields onto their CIOOS
+    schema equivalents.
+
+    CanWIN uses a DataCite-style scheming schema; only packages carrying its
+    ``creatorName`` list are touched, so other CKANs pass through unchanged.
+    Must run before the remote ``groups`` are dropped: CanWIN's theme groups
+    name the EOVs.
+    """
+    creators = package_dict.get("creatorName")
+    if not isinstance(creators, list):
+        return
+
+    if not package_dict.get("cited-responsible-party"):
+        parties = [
+            _canwin_party(
+                c.get("author"),
+                c.get("creatorAffiliation"),
+                c.get("creatorEmail"),
+                c.get("creatorNameIdentifier"),
+                "author",
+            )
+            for c in creators
+            if c.get("author")
+        ]
+        parties += [
+            _canwin_party(
+                c.get("contributorName"),
+                c.get("affiliation"),
+                c.get("email"),
+                c.get("nameIdentifier"),
+                "contributor",
+            )
+            for c in package_dict.get("contributors") or []
+            if c.get("contributorName")
+        ]
+        package_dict["cited-responsible-party"] = parties
+
+    if not package_dict.get("metadata-point-of-contact") and (
+        package_dict.get("contributorName")
+    ):
+        package_dict["metadata-point-of-contact"] = [
+            _canwin_party(
+                package_dict["contributorName"],
+                package_dict.get("dataCuratorAffiliation"),
+                package_dict.get("dataCuratorEmail"),
+                None,
+                "pointOfContact",
+            )
+        ]
+
+    if package_dict.get("startDate") and not package_dict.get("temporal-extent"):
+        package_dict["temporal-extent"] = [
+            {
+                "begin": package_dict["startDate"],
+                "end": package_dict.get("endDate") or "",
+            }
+        ]
+
+    progress = _CANWIN_PROGRESS.get(package_dict.get("status"))
+    if progress and not package_dict.get("progress"):
+        package_dict["progress"] = progress
+
+    frequency = _CANWIN_FREQUENCY.get(package_dict.get("frequency"))
+    if frequency and not package_dict.get("frequency-of-update"):
+        package_dict["frequency-of-update"] = frequency
+
+    if package_dict.get("Date") and not package_dict.get("dataset-reference-date"):
+        date_type = _CANWIN_DATE_TYPE.get(package_dict.get("dateType"), "revision")
+        package_dict["dataset-reference-date"] = [
+            {"type": date_type, "value": package_dict["Date"]}
+        ]
+
+    # CanWIN's SPDX ids are the ids of our licence list.
+    if not package_dict.get("license_id") and package_dict.get("rightsIdentifier"):
+        package_dict["license_id"] = package_dict["rightsIdentifier"]
+
+    if not package_dict.get("eov"):
+        terms = [
+            g.get("title") or g.get("name") for g in package_dict.get("groups") or []
+        ]
+        terms += [t.get("name") for t in package_dict.get("tags") or []]
+        eovs = eovs_from_keywords({"en": [t for t in terms if t]})
+        if eovs:
+            package_dict["eov"] = eovs
 
 
 class CIOOSCKANSchemaHarvester(HarvesterBase):
@@ -386,6 +536,12 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     "groups_filter_include and groups_filter_exclude"
                 )
 
+            remote_dataset_types = config_obj.get("remote_dataset_types", [])
+            if not isinstance(remote_dataset_types, list) or not all(
+                isinstance(t, str) and t.strip() for t in remote_dataset_types
+            ):
+                raise ValueError("remote_dataset_types must be a list of strings")
+
             if "user" in config_obj:
                 # Check if user exists
                 context = {"model": model, "user": toolkit.c.user}
@@ -443,6 +599,12 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
             fq_terms.extend(
                 "-groups:%s" % group_name for group_name in groups_filter_exclude
             )
+
+        # Remote CKANs with several scheming types (e.g. CanWIN's projects,
+        # publications and instruments) return them all from package_search.
+        remote_dataset_types = self.config.get("remote_dataset_types", [])
+        if remote_dataset_types:
+            fq_terms.append("+dataset_type:(%s)" % " OR ".join(remote_dataset_types))
 
         # Ideally we can request from the remote CKAN only those datasets
         # modified since the last completely successful harvest.
@@ -647,6 +809,9 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
             if package_dict.get("type") == "harvest":
                 log.warning("Remote dataset is a harvest source, ignoring...")
                 return True
+
+            # Before the remote groups are dropped: it reads EOVs from them.
+            map_canwin_fields(package_dict)
 
             # Set default tags if needed
             default_tags = self.config.get("default_tags", [])
@@ -894,17 +1059,7 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     "fr": package_dict.get("notes", "Not Available"),
                 }
 
-            if not package_dict.get("keywords"):
-                package_dict["keywords"] = {
-                    "en": [
-                        x.get("name") or x.get("display_name")
-                        for x in package_dict.get("tags", [])
-                    ],
-                    "fr": [
-                        x.get("name") or x.get("display_name")
-                        for x in package_dict.get("tags", [])
-                    ],
-                }
+            package_dict["keywords"] = remote_keywords(package_dict)
 
             # Before clean_keywords: it strips the ">" and "/" that
             # eovs_from_keywords splits keyword paths on.
