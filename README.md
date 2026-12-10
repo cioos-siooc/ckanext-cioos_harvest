@@ -129,6 +129,8 @@ ckanext/cioos_harvest/
     ckan_cioos.py            # CIOOSCKANHarvester (CKAN-to-CKAN)
     ckan_spatial.py          # CKANSpatialHarvester (CKAN + spatial filter)
     ckan_schema.py           # CIOOSCKANSchemaHarvester (schema-agnostic CKAN)
+    open_canada.py           # ckan_schema field mapping for open.canada.ca
+    canwin.py                # ckan_schema field mapping for CanWIN
     geonetwork.py            # GeoNetworkHarvester (CSW/GeoNetwork)
   model/
     iso19115_3.py            # Functional lxml parser for ISO 19115-3 XML
