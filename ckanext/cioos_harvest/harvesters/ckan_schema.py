@@ -21,11 +21,200 @@ from ckanext.cioos_harvest.harvesters.base import (
     RemoteResourceError,
     SearchError,
     get_extra,
+    sanitize_tag,
 )
 from ckanext.harvest.harvesters.base import HarvesterBase
 from ckanext.harvest.model import HarvestObject
 
 log = logging.getLogger(__name__)
+
+# Open Government Canada (open.canada.ca) codes -> CIOOS (ISO 19115) codes.
+_OPEN_CANADA_PROGRESS = {
+    "completed": "completed",
+    "ongoing": "onGoing",
+    "historical_archive": "historicalArchive",
+    "planned": "planned",
+    "under_development": "underDevelopment",
+    "obsolete": "obsolete",
+    "required": "required",
+}
+_OPEN_CANADA_FREQUENCY = {
+    "as_needed": "asNeeded",
+    "not_planned": "notPlanned",
+    "unknown": "unknown",
+    "irregular": "irregular",
+    "continual": "continual",
+    "P1D": "daily",
+    "P1W": "weekly",
+    "P2W": "fortnightly",
+    "P1M": "monthly",
+    "P3M": "quarterly",
+    "P6M": "biannually",
+    "P1Y": "annually",
+}
+_CIOOS_ROLES = {
+    "author",
+    "custodian",
+    "distributor",
+    "originator",
+    "owner",
+    "pointOfContact",
+    "principalInvestigator",
+    "processor",
+    "publisher",
+    "resourceProvider",
+    "user",
+    "sponsor",
+    "coAuthor",
+    "collaborator",
+    "editor",
+    "mediator",
+    "rightsHolder",
+    "contributor",
+    "funder",
+    "stakeholder",
+}
+
+
+def _english(value):
+    """Return the English side of an Open Canada ``{"en": ..., "fr": ...}``
+    value (possibly JSON-encoded), or the value itself if not bilingual."""
+    if isinstance(value, str) and value.startswith("{"):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value
+    if isinstance(value, dict):
+        return value.get("en") or value.get("fr")
+    return value
+
+
+def _open_canada_contact(value, role, individual_name=None):
+    """Open Canada contact (JSON ``{"en": {organization_name, ...}}``) ->
+    a CIOOS responsible-party dict, or None if there is no organisation."""
+    contact = _english(value)
+    if not isinstance(contact, dict) or not contact.get("organization_name"):
+        return None
+    party = {
+        "organisation-name": contact["organization_name"],
+        "contact-info_email": contact.get("electronic_mail_address", ""),
+        "role": [role],
+    }
+    if individual_name:
+        party["individual-name"] = individual_name
+    return party
+
+
+def _date(value):
+    """``"2022-06-28 00:00:00"`` -> ``"2022-06-28"``."""
+    return value.split(" ")[0] if value else None
+
+
+def clean_keywords(keywords):
+    """Sanitize ``{lang: [tag, ...]}`` keywords for CKAN's tag validator.
+
+    Other CKANs allow characters ours rejects (``:``, ``/``, ``>``), which
+    would otherwise fail the whole dataset. Empty and duplicate tags left
+    after sanitizing are dropped.
+    """
+    if not isinstance(keywords, dict):
+        return keywords
+    return {
+        lang: list(dict.fromkeys(filter(None, map(sanitize_tag, tags))))
+        for lang, tags in keywords.items()
+    }
+
+
+def _positions(coordinates):
+    """Yield every ``[lon, lat]`` position in nested GeoJSON coordinates."""
+    if coordinates and isinstance(coordinates[0], (int, float)):
+        yield coordinates
+        return
+    for item in coordinates or []:
+        yield from _positions(item)
+
+
+def bbox_from_spatial(spatial):
+    """GeoJSON geometry (dict or JSON string) -> the CIOOS ``bbox-*`` fields,
+    or ``{}`` if it has no coordinates."""
+    if isinstance(spatial, str):
+        try:
+            spatial = json.loads(spatial)
+        except ValueError:
+            return {}
+    if not isinstance(spatial, dict):
+        return {}
+    geometries = spatial.get("geometries") or [spatial]
+    positions = [p for g in geometries for p in _positions(g.get("coordinates"))]
+    if not positions:
+        return {}
+    lons = [p[0] for p in positions]
+    lats = [p[1] for p in positions]
+    return {
+        "bbox-west-long": str(min(lons)),
+        "bbox-east-long": str(max(lons)),
+        "bbox-south-lat": str(min(lats)),
+        "bbox-north-lat": str(max(lats)),
+    }
+
+
+def map_open_canada_fields(package_dict):
+    """Map Open Government Canada fields onto their CIOOS schema equivalents.
+
+    Only fields carrying Open Canada's shapes are touched, so packages from
+    other CKANs pass through unchanged. Its ``distributor`` shares the CIOOS
+    field name but is a JSON string, so it is always converted (or dropped).
+    """
+    distributor = package_dict.get("distributor")
+    if isinstance(distributor, str):
+        party = _open_canada_contact(distributor, "distributor")
+        package_dict["distributor"] = [party] if party else []
+
+    if not package_dict.get("cited-responsible-party"):
+        role = (package_dict.get("responsible_role") or "").split(";")[0].strip()
+        party = _open_canada_contact(
+            package_dict.get("contact_information"),
+            role if role in _CIOOS_ROLES else "pointOfContact",
+            individual_name=package_dict.get("creator"),
+        )
+        if party:
+            package_dict["cited-responsible-party"] = [party]
+
+    if not package_dict.get("metadata-point-of-contact"):
+        org = _english(package_dict.get("metadata_contact"))
+        if isinstance(org, str) and org:
+            package_dict["metadata-point-of-contact"] = [
+                {"organisation-name": org, "role": ["pointOfContact"]}
+            ]
+
+    begin = _date(package_dict.get("time_period_coverage_start"))
+    if begin and not package_dict.get("temporal-extent"):
+        package_dict["temporal-extent"] = [
+            {
+                "begin": begin,
+                "end": _date(package_dict.get("time_period_coverage_end")) or "",
+            }
+        ]
+
+    progress = _OPEN_CANADA_PROGRESS.get(package_dict.get("status"))
+    if progress and not package_dict.get("progress"):
+        package_dict["progress"] = progress
+
+    frequency = _OPEN_CANADA_FREQUENCY.get(package_dict.get("frequency"))
+    if frequency and not package_dict.get("frequency-of-update"):
+        package_dict["frequency-of-update"] = frequency
+
+    if not package_dict.get("dataset-reference-date"):
+        dates = [
+            {"type": date_type, "value": _date(package_dict.get(key))}
+            for key, date_type in (
+                ("date_published", "publication"),
+                ("date_modified", "revision"),
+            )
+            if package_dict.get(key)
+        ]
+        if dates:
+            package_dict["dataset-reference-date"] = dates
 
 
 class CIOOSCKANSchemaHarvester(HarvesterBase):
@@ -670,6 +859,9 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     extras_not_in_schema.append(extra)
 
             package_dict["extras"] = extras_not_in_schema
+            map_open_canada_fields(package_dict)
+            if not package_dict.get("bbox-north-lat"):
+                package_dict.update(bbox_from_spatial(package_dict.get("spatial")))
 
             package_type = self.config.get(
                 "force_package_type",
@@ -713,6 +905,8 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     ],
                 }
 
+            package_dict["keywords"] = clean_keywords(package_dict["keywords"])
+
             if not package_dict.get("cited-responsible-party"):
                 crp = []
                 for x in package_dict.get("contacts", []):
@@ -732,21 +926,17 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                             "individual-name": x.get("name"),
                             "organisation-name": org.get("title"),
                             "contact-info_email": x.get("email"),
-                            "role": x.get("role"),
+                            "role": [x["role"]] if x.get("role") else [],
                         }
                     )
-                package_dict["cited-responsible-party"] = json.dumps(crp)
+                package_dict["cited-responsible-party"] = crp
 
             if not package_dict.get("metadata-point-of-contact"):
-                package_dict["metadata-point-of-contact"] = json.dumps(
-                    [
-                        x
-                        for x in json.loads(
-                            package_dict.get("cited-responsible-party", "[]")
-                        )
-                        if x.get("role") == "pointOfContact"
-                    ]
-                )
+                package_dict["metadata-point-of-contact"] = [
+                    x
+                    for x in package_dict["cited-responsible-party"]
+                    if "pointOfContact" in x.get("role", [])
+                ]
 
             if not package_dict.get("frequency-of-update"):
                 package_dict["frequency-of-update"] = "unknown"
@@ -760,12 +950,10 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                 package_dict["eov"] = "other"
 
             if not package_dict.get("dataset-reference-date"):
-                package_dict["dataset-reference-date"] = json.dumps(
-                    [
-                        {"type": x.get("type"), "value": x.get("date")}
-                        for x in package_dict.get("dates", [])
-                    ]
-                )
+                package_dict["dataset-reference-date"] = [
+                    {"type": x.get("type"), "value": x.get("date")}
+                    for x in package_dict.get("dates", [])
+                ]
 
             license_mapping = self.config.get("license_mapping", {})
             license_id = package_dict.get("license_id")
