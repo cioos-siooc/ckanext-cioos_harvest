@@ -23,6 +23,7 @@ from ckanext.cioos_harvest.harvesters.base import (
     get_extra,
     sanitize_tag,
 )
+from ckanext.cioos_harvest.harvesters.eov_keywords import eovs_from_keywords
 from ckanext.harvest.harvesters.base import HarvesterBase
 from ckanext.harvest.model import HarvestObject
 
@@ -905,6 +906,13 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                     ],
                 }
 
+            # Before clean_keywords: it strips the ">" and "/" that
+            # eovs_from_keywords splits keyword paths on.
+            if not package_dict.get("eov"):
+                package_dict["eov"] = eovs_from_keywords(package_dict["keywords"]) or [
+                    "other"
+                ]
+
             package_dict["keywords"] = clean_keywords(package_dict["keywords"])
 
             if not package_dict.get("cited-responsible-party"):
@@ -945,9 +953,6 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
                 package_dict["progress"] = package_dict.get(
                     "resource_status", "onGoing"
                 )
-
-            if not package_dict.get("eov"):
-                package_dict["eov"] = "other"
 
             if not package_dict.get("dataset-reference-date"):
                 package_dict["dataset-reference-date"] = [
