@@ -1,14 +1,16 @@
 {
   "aggregation-info": [
     {
-      "aggregate-dataset-identifier": "",
-      "aggregate-dataset-name": "",
+      "aggregate-dataset-identifier_code": "",
+      "aggregate-dataset-name": {
+        "en": "NCEI-IOOS-GLOS Data Pipeline"
+      },
       "association-type": "largerWorkCitation",
       "initiative-type": "project"
     },
     {
-      "aggregate-dataset-identifier": "",
-      "aggregate-dataset-name": "",
+      "aggregate-dataset-identifier_code": "TimeSeries",
+      "aggregate-dataset-name": {},
       "association-type": "largerWorkCitation",
       "initiative-type": "project"
     }

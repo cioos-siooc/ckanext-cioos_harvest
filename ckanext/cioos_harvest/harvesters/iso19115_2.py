@@ -359,7 +359,7 @@ class ISO19115_2Harvester(WAFHarvesterISO19115_3):
     # ------------------------------------------------------------------
 
     def get_package_dict(self, iso_values, harvest_object):
-                # ----------------------------------------------------------------
+        # ----------------------------------------------------------------
         # Step 1 — Normalize language code (3-letter → 2-letter)
         # ----------------------------------------------------------------
         # ckanext-spatial returns 'eng' from gmd:LanguageCode; the CIOOS
@@ -368,6 +368,29 @@ class ISO19115_2Harvester(WAFHarvesterISO19115_3):
             iso_values["metadata-language"] = iso_values["metadata-language"][:2]
 
         primary_lang = (iso_values.get("metadata-language") or "en")[:2]
+
+        # ----------------------------------------------------------------
+        # Step 2 — aggregation-info in the CIOOS schema's shape
+        # ----------------------------------------------------------------
+        # ckanext-spatial gives the linked dataset's name as plain text and
+        # its identifier as 'aggregate-dataset-identifier'; the schema wants
+        # a {lang: name} dict and 'aggregate-dataset-identifier_code'.
+        # Converted in iso_values, which both the field handlers and the
+        # plugin.py callback read.
+        aggregates = []
+        for entry in iso_values.get("aggregation-info") or []:
+            name = entry.get("aggregate-dataset-name")
+            code = entry.get("aggregate-dataset-identifier")
+            if name or code:
+                aggregates.append(
+                    {
+                        "aggregate-dataset-name": {primary_lang: name} if name else {},
+                        "aggregate-dataset-identifier_code": code or "",
+                        "initiative-type": entry.get("initiative-type") or "",
+                        "association-type": entry.get("association-type") or "",
+                    }
+                )
+        iso_values["aggregation-info"] = aggregates
 
         redis_conn = get_connection_redis()
 
