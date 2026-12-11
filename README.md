@@ -42,6 +42,7 @@ callback plugin and six harvester types:
 |---|---|---|---|
 | `waf_iso19115_3_harvester` | `WAFHarvesterISO19115_3` | `harvesters/waf.py` | Primary CIOOS harvester — WAF index of ISO 19115-3 XML files |
 | `cioos_datastream_harvester` | `DatastreamSitemapHarvester` | `harvesters/waf_datastream.py` | DataStream ISO 19115-2 via sitemap.xml, with Cohere translation |
+| `erddap_harvester` | `ERDDAPHarvester` | `harvesters/erddap.py` | ISO 19115-2 records of every public dataset on an ERDDAP server; EOVs from CF standard names, Cohere translation |
 | `ckan_cioos_harvester` | `CIOOSCKANHarvester` | `harvesters/ckan_cioos.py` | CKAN-to-CKAN with field filtering, org matching by URI |
 | `ckan_spatial_harvester` | `CKANSpatialHarvester` | `harvesters/ckan_spatial.py` | CKAN-to-CKAN filtered by spatial query (WKT polygon/bbox) |
 | `ckan_schema_harvester` | `CIOOSCKANSchemaHarvester` | `harvesters/ckan_schema.py` | CKAN-to-CKAN without requiring a matching schema |
@@ -60,8 +61,12 @@ flowchart TD
     ckanext-spatial"]
     WAF["WAFHarvesterISO19115_3
     waf.py"]
+    ISO2["ISO19115_2Harvester
+    iso19115_2.py"]
     DS["DatastreamSitemapHarvester
     waf_datastream.py"]
+    ERDDAP["ERDDAPHarvester
+    erddap.py"]
 
     CSW["CSWHarvester
     ckanext-spatial"]
@@ -82,7 +87,8 @@ flowchart TD
     plugin.py
     ISpatialHarvester callback"]
 
-    HB --> SH --> WAFB --> WAF --> DS
+    HB --> SH --> WAFB --> WAF --> ISO2 --> DS
+    ISO2 --> ERDDAP
     HB --> CSW --> GN
     HB --> CKANH --> CIOOS
     CKANH --> SPATIAL
@@ -125,13 +131,17 @@ ckanext/cioos_harvest/
     base.py                  # Shared utilities, exceptions, singleton pattern
     field_handlers.py        # Unified fluent/composite/scheming field handlers
     waf.py                   # WAFHarvesterISO19115_3 (ISO 19115-3 WAF)
+    iso19115_2.py            # ISO19115_2Harvester: ISO 19115-2 parsing, Cohere translation (base)
     waf_datastream.py        # DatastreamSitemapHarvester (DataStream ISO 19115-2)
+    erddap.py                # ERDDAPHarvester (ERDDAP ISO 19115-2)
+    eov_keywords.py          # EOVs from keywords or CF standard names
     ckan_cioos.py            # CIOOSCKANHarvester (CKAN-to-CKAN)
     ckan_spatial.py          # CKANSpatialHarvester (CKAN + spatial filter)
     ckan_schema.py           # CIOOSCKANSchemaHarvester (schema-agnostic CKAN)
     open_canada.py           # ckan_schema field mapping for open.canada.ca
     canwin.py                # ckan_schema field mapping for CanWIN
     geonetwork.py            # GeoNetworkHarvester (CSW/GeoNetwork)
+  eovs/standard_names.json   # cioos-commons EOV -> CF standard names (synced)
   model/
     iso19115_3.py            # Functional lxml parser for ISO 19115-3 XML
   helpers.py                 # Template helper functions

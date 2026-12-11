@@ -1,4 +1,8 @@
-"""Infer CIOOS EOVs from free-text keywords.
+"""Infer CIOOS EOVs from free-text keywords or CF standard names.
+
+CF standard names map through cioos-commons' eovs/standard_names.json
+(vendored as ckanext/cioos_harvest/eovs/standard_names.json and kept up to
+date by cioos-ckan-docker-base's sync-cioos-commons workflow).
 
 For remote catalogues that don't tag EOVs (e.g. open.canada.ca), a keyword
 counts only when the *whole* keyword (or one segment of a ``A > B`` / ``A/B``
@@ -7,8 +11,10 @@ article. Matching inside longer keywords was tried and rejected: "Fish
 farming", "Sea Level Pressure" and "Télémétrie acoustique" are not EOV data.
 """
 
+import json
 import re
 import unicodedata
+from pathlib import Path
 
 # EOV value (cioos-commons eov.json) -> English and French keyword terms.
 EOV_KEYWORDS = {
@@ -279,4 +285,30 @@ def eovs_from_keywords(keywords):
             eov = _TERM_TO_EOV.get(_normalise(segment))
             if eov:
                 eovs[eov] = None
+    return list(eovs)
+
+
+_STANDARD_NAMES_FILE = Path(__file__).parent.parent / "eovs" / "standard_names.json"
+_STANDARD_NAME_TO_EOVS = None
+
+
+def eovs_from_standard_names(standard_names):
+    """Return the EOVs (in first-seen order) of ``standard_names``.
+
+    A standard name can belong to several EOVs (e.g.
+    sea_water_electrical_conductivity is both subSurfaceSalinity and
+    subSurfaceTemperature): all are kept.
+    """
+    global _STANDARD_NAME_TO_EOVS
+    if _STANDARD_NAME_TO_EOVS is None:
+        mapping = {}
+        eov_names = json.loads(_STANDARD_NAMES_FILE.read_text(encoding="utf-8"))
+        for eov, names in eov_names.items():
+            for name in names:
+                mapping.setdefault(name, []).append(eov)
+        _STANDARD_NAME_TO_EOVS = mapping
+    eovs = {}
+    for name in standard_names or []:
+        for eov in _STANDARD_NAME_TO_EOVS.get(name.strip(), []):
+            eovs[eov] = None
     return list(eovs)
