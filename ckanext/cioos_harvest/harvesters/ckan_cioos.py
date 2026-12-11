@@ -26,7 +26,12 @@ from ckanext.cioos_harvest.harvesters.base import (
     handle_groups,
     load_json,
     make_site_catalogue_entry,
+    make_source_catalogue_entry,
     singleton_new,
+)
+from ckanext.cioos_harvest.harvesters.shared_records import (
+    SharedRecordsMixin,
+    release,
 )
 from ckanext.harvest.harvesters.ckanharvester import (
     CKANHarvester,
@@ -49,7 +54,7 @@ REMOTE_RETRY = Retry(
 REMOTE_TIMEOUT = 60
 
 
-class CIOOSCKANHarvester(CKANHarvester):
+class CIOOSCKANHarvester(SharedRecordsMixin, CKANHarvester):
     __new__ = singleton_new
 
     def info(self):
@@ -247,11 +252,10 @@ class CIOOSCKANHarvester(CKANHarvester):
             all_remote_pkg_ids = set([x["id"] for x in pkg_dicts])
             # get all local packages for this harvest source
             all_local_source_pkg = all_packages_for_source(harvest_job.source.id)
-            all_local_source_pkg_ids = set([x["id"] for x in all_local_source_pkg])
-            # id's of packages no longer available on remote
-            to_delete_id = all_local_source_pkg_ids - all_remote_pkg_ids
-            # packages no longer available on remote
-            to_delete_pkg = [x for x in all_local_source_pkg if x["id"] in to_delete_id]
+            # packages no longer available on remote (guid is the remote id)
+            to_delete_pkg = [
+                x for x in all_local_source_pkg if x["guid"] not in all_remote_pkg_ids
+            ]
 
         if not pkg_dicts:
             self._save_gather_error(
@@ -282,7 +286,7 @@ class CIOOSCKANHarvester(CKANHarvester):
                     pkg_dict["id"],
                 )
                 obj = HarvestObject(
-                    guid=pkg_dict["id"],
+                    guid=pkg_dict["guid"],
                     extras=[HOExtra(key="status", value="delete")],
                     job=harvest_job,
                     content=json.dumps(pkg_dict),
@@ -354,6 +358,8 @@ class CIOOSCKANHarvester(CKANHarvester):
                         "ignore_auth": True,
                     }
                 )
+                if release(harvest_object, package_dict["id"], context):
+                    return True
                 get_action("package_delete")(context, {"id": package_dict["id"]})
                 log.info("Deleted package {0}".format(package_dict["id"]))
                 return True
@@ -459,12 +465,9 @@ class CIOOSCKANHarvester(CKANHarvester):
                 extras_as_list.append({"key": "uri", "value": package_uri})
 
             # populate publishing data catalogue list
-            source_dc = {
-                "name": self.config.get("source_title")
-                or harvest_object.job.source.title,
-                "description": self.config.get("source_description"),
-                "url": harvest_object.job.source.url.strip("/"),
-            }
+            source_dc = make_source_catalogue_entry(
+                harvest_object.job.source, self.config
+            )
             dc = make_site_catalogue_entry()
 
             if not package_dict.get("included_in_data_catalogue"):

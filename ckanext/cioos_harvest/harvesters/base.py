@@ -22,8 +22,8 @@ import ckan.plugins.toolkit as toolkit
 import requests
 from sqlalchemy.orm.exc import StaleDataError
 
-from ckan import logic, model
-from ckanext.harvest.model import HarvestObjectError
+from ckan import model
+from ckanext.harvest.model import HarvestObject, HarvestObjectError
 
 log = logging.getLogger(__name__)
 
@@ -186,26 +186,24 @@ def sanitize_tag(text):
 
 
 def all_packages_for_source(source_id):
-    """Fetch all datasets belonging to a harvest source (handles pagination)."""
-    limit = 1000
-    fq = f'+harvest_source_id:"{source_id}"'
-    search_dict = {
-        "fq": fq,
-        "rows": limit,
-        "sort": "metadata_modified desc",
-        "start": 0,
-    }
+    """Active datasets the harvest source supplies, as ``{"id", "name", "guid"}`` dicts.
 
-    context = {"model": model, "session": model.Session}
-    out = []
-    query = logic.get_action("package_search")(context, search_dict)
+    ``guid`` is the source's identifier for the record (the remote package id
+    for CKAN sources), which differs from ``id`` when the dataset is shared.
 
-    while query["results"]:
-        out = out + query["results"]
-        search_dict["start"] = search_dict["start"] + limit
-        query = logic.get_action("package_search")(context, search_dict)
-
-    return out
+    Read from the source's current harvest objects rather than the search
+    index: a dataset several sources supply is indexed under one of them only.
+    """
+    rows = (
+        model.Session.query(model.Package.id, model.Package.name, HarvestObject.guid)
+        .join(HarvestObject, HarvestObject.package_id == model.Package.id)
+        .filter(HarvestObject.harvest_source_id == source_id)
+        .filter(HarvestObject.current == True)  # noqa: E712
+        .filter(model.Package.state == "active")
+        .distinct()
+        .all()
+    )
+    return [{"id": id_, "name": name, "guid": guid} for id_, name, guid in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -527,9 +525,24 @@ def make_site_catalogue_entry():
     }
 
 
+def make_source_catalogue_entry(source, config):
+    """Build a data catalogue dict for a harvest source (title/description overridable in config)."""
+    return {
+        "name": config.get("source_title") or source.title,
+        "description": config.get("source_description"),
+        "url": source.url.strip("/"),
+    }
+
+
 def deduplicate_catalogue_entries(entries):
-    """Deduplicate a list of catalogue dicts by URL, preserving order."""
-    return list({item.get("url", ""): item for item in entries[::-1]}.values())
+    """Deduplicate a list of catalogue dicts by URL, keeping first-seen order.
+
+    A later duplicate replaces the earlier one's name and description.
+    """
+    by_url = {}
+    for item in entries:
+        by_url[item.get("url", "")] = item
+    return list(by_url.values())
 
 
 # ---------------------------------------------------------------------------

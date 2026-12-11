@@ -17,12 +17,13 @@ from ckanext.cioos_harvest.harvesters.base import (
     make_site_catalogue_entry,
     singleton_new,
 )
+from ckanext.cioos_harvest.harvesters.shared_records import SharedRecordsMixin
 from ckanext.harvest.harvesters.ckanharvester import CKANHarvester, SearchError
 
 log = logging.getLogger(__name__)
 
 
-class CKANSpatialHarvester(CKANHarvester):
+class CKANSpatialHarvester(SharedRecordsMixin, CKANHarvester):
     __new__ = singleton_new
 
     def _post_content(self, url, params=None):

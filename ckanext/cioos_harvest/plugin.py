@@ -27,7 +27,15 @@ from ckanext.cioos_harvest.harvesters.field_handlers import (
     handle_fluent_field,
     handle_scheming_field,
 )
-from ckanext.cioos_harvest.model.iso19115_3 import citation_authors
+from ckanext.cioos_harvest.harvesters.shared_records import (
+    DOI_INDEX_FIELD,
+    primary_object,
+    resolve,
+)
+from ckanext.cioos_harvest.model.iso19115_3 import (
+    citation_authors,
+    doi_from_identifiers,
+)
 from ckanext.cioos_harvest.resource_formats import is_obis_url
 from ckanext.spatial.interfaces import ISpatialHarvester
 from ckanext.spatial.validation.validation import BaseValidator
@@ -53,6 +61,7 @@ class Cioos_HarvestPlugin(plugins.SingletonPlugin):
     plugins.implements(plugins.IActions)
     plugins.implements(ISpatialHarvester, inherit=True)
     plugins.implements(plugins.IOrganizationController, inherit=True)
+    plugins.implements(plugins.IPackageController, inherit=True)
 
     # IOrganizationController
     def read(self, entity):
@@ -78,6 +87,42 @@ class Cioos_HarvestPlugin(plugins.SingletonPlugin):
         pass
 
     def before_dataset_view(self, pkg_dict):
+        return pkg_dict
+
+    # IPackageController
+    def before_dataset_index(self, pkg_dict):
+        """Index the DOI, and show a shared record under its primary source.
+
+        Runs after ckanext-harvest's hook, which names the source that imported
+        last; a record several sources supply belongs to its primary.
+        """
+        data = load_json(pkg_dict.get("validated_data_dict")) or {}
+        doi = doi_from_identifiers(
+            load_json(data.get("unique-resource-identifier-full"))
+        )
+        if doi:
+            pkg_dict[DOI_INDEX_FIELD] = doi.lower()
+
+        primary = primary_object(pkg_dict["id"])
+        if primary is None or primary.id == pkg_dict.get("harvest_object_id"):
+            return pkg_dict
+        values = {
+            "harvest_object_id": primary.id,
+            "harvest_source_id": primary.source.id,
+            "harvest_source_title": primary.source.title,
+        }
+        pkg_dict.update(values)
+        for key in ("data_dict", "validated_data_dict"):
+            if not pkg_dict.get(key):
+                continue
+            stored = json.loads(pkg_dict[key])
+            for name, value in values.items():
+                if name in stored:
+                    stored[name] = value
+                for extra in stored.get("extras") or []:
+                    if extra.get("key") == name:
+                        extra["value"] = value
+            pkg_dict[key] = json.dumps(stored)
         return pkg_dict
 
     # IConfigurer
@@ -456,7 +501,9 @@ class Cioos_HarvestPlugin(plugins.SingletonPlugin):
         translate_resource_fields(resources, default_language, json_decoder=load_json)
 
         package_dict["resources"] = resources
-        return self.trim_values(package_dict)
+        # The spatial import itself skips a copy whose metadata date is unchanged.
+        package_dict, _ = resolve(self.trim_values(package_dict), harvest_object)
+        return package_dict
 
     def handle_fluent_harvest_dictinary(
         self,

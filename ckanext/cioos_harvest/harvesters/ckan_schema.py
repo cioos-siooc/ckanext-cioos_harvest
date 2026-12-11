@@ -27,6 +27,7 @@ from ckanext.cioos_harvest.harvesters.base import (
 from ckanext.cioos_harvest.harvesters.canwin import map_canwin_fields
 from ckanext.cioos_harvest.harvesters.eov_keywords import eovs_from_keywords
 from ckanext.cioos_harvest.harvesters.open_canada import map_open_canada_fields
+from ckanext.cioos_harvest.harvesters.shared_records import SharedRecordsMixin
 from ckanext.harvest.harvesters.base import HarvesterBase
 from ckanext.harvest.model import HarvestObject
 
@@ -102,7 +103,7 @@ def bbox_from_spatial(spatial):
     }
 
 
-class CIOOSCKANSchemaHarvester(HarvesterBase):
+class CIOOSCKANSchemaHarvester(SharedRecordsMixin, HarvesterBase):
     """
     A Harvester for CKAN instances without matching schema.
 
@@ -112,6 +113,8 @@ class CIOOSCKANSchemaHarvester(HarvesterBase):
     """
 
     config = None
+    # Remote names are slugs, not metadata identifiers: match copies by id/DOI.
+    shared_record_match_name = False
 
     api_version = 2
     action_api_version = 3

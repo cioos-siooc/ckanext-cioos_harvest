@@ -8,6 +8,7 @@ from ckantoolkit import config
 
 from ckan import model
 from ckanext.cioos_harvest.harvesters.base import singleton_new
+from ckanext.cioos_harvest.harvesters.shared_records import release_spatial_delete
 from ckanext.spatial.harvested_metadata import ISODocument, ISOElement
 from ckanext.spatial.harvesters.csw import CSWHarvester
 
@@ -55,6 +56,11 @@ class GeoNetworkHarvester(CSWHarvester, SingletonPlugin):
             "description": "Harvests GeoNetwork instances via CSW",
             "form_config_interface": "Text",
         }
+
+    def import_stage(self, harvest_object):
+        if release_spatial_delete(self, harvest_object):
+            return True
+        return super().import_stage(harvest_object)
 
     def get_package_dict(self, iso_values, harvest_object):
 

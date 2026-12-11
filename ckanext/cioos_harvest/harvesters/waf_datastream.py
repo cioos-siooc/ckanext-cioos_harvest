@@ -16,6 +16,7 @@ from sqlalchemy.orm import aliased
 
 from ckan import model, plugins
 from ckanext.cioos_harvest.harvesters.base import sanitize_tag, singleton_new
+from ckanext.cioos_harvest.harvesters.shared_records import release_spatial_delete
 from ckanext.cioos_harvest.harvesters.waf import WAFHarvesterISO19115_3
 from ckanext.harvest.interfaces import IHarvester
 from ckanext.harvest.model import HarvestObject
@@ -86,6 +87,8 @@ class DatastreamSitemapHarvester(WAFHarvesterISO19115_3):
         (gmi:MI_Metadata) and must be parsed by the standard ISODocument, so we
         bypass that monkey-patch by calling WAFHarvester.import_stage directly.
         """
+        if release_spatial_delete(self, harvest_object):
+            return True
         return WAFHarvester.import_stage(self, harvest_object)
 
     # ------------------------------------------------------------------
@@ -1098,7 +1101,7 @@ class DatastreamSitemapHarvester(WAFHarvesterISO19115_3):
                 package_id=url_to_ids[location][1],
             )
             model.Session.query(HarvestObject).filter_by(
-                guid=url_to_ids[location][0]
+                guid=url_to_ids[location][0], harvest_source_id=harvest_job.source.id
             ).update({"current": False}, False)
 
             obj.save()
