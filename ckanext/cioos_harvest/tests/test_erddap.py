@@ -179,6 +179,66 @@ def test_cited_parties_person_creator():
     assert cited_parties({}) == []
 
 
+def _party(org="", person="", email="", url="", role="contributor"):
+    return {
+        "individual-name": person,
+        "organisation-name": org,
+        "contact-info_email": email,
+        "contact-info_online-resource": url,
+        "role": [role],
+    }
+
+
+def test_cited_parties_reads_every_contributor_field():
+    assert cited_parties(
+        {
+            "contributor_name": "Jane Doe",
+            "contributor_type": "Person",
+            "contributor_institution": "Hakai Institute",
+            "contributor_email": "jane@hakai.org",
+            "contributor_url": "https://hakai.org",
+            "contributor_role": "principalInvestigator",
+        }
+    ) == [
+        _party(
+            "Hakai Institute",
+            "Jane Doe",
+            "jane@hakai.org",
+            "https://hakai.org",
+            "principalInvestigator",
+        )
+    ]
+
+
+def test_cited_parties_splits_ioos_contributor_lists():
+    assert cited_parties(
+        {
+            "contributor_name": "GLOS, NOAA",
+            "contributor_role": "funder, Ocean Observing System Contributor",
+            "contributor_url": "https://glos.org, https://noaa.gov",
+        }
+    ) == [
+        _party("GLOS", url="https://glos.org", role="funder"),
+        _party("NOAA", url="https://noaa.gov"),
+    ]
+
+
+def test_cited_parties_keeps_names_with_a_comma_whole():
+    # one role: the comma is part of the name, not a list
+    assert cited_parties(
+        {
+            "contributor_name": "Ontario Ministry of the Environment, Conservation and Parks",
+            "contributor_role": "Ocean Observing System Contributor",
+            "creator_name": "Maggie Warren",
+            "creator_type": "Institution",
+            "creator_institution": "University of Michigan, Michigan State University",
+        }
+    ) == [
+        _party("University of Michigan, Michigan State University", role="originator"),
+        _party("Ontario Ministry of the Environment, Conservation and Parks"),
+    ]
+
+
 @pytest.mark.parametrize("name", sorted(p.stem for p in _XML_DIR.glob("*.xml")))
 def test_package_dict_matches_expected(request, name, app):
     from ckanext.cioos_harvest.harvesters.erddap import _XML_DECLARATION

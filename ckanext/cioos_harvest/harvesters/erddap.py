@@ -101,47 +101,90 @@ def global_attributes(info):
     }
 
 
+# ISO 19115-3 CI_RoleCode values (the schema's cited-responsible-party roles)
+_ISO_ROLES = {
+    role.lower(): role
+    for role in (
+        "author",
+        "custodian",
+        "distributor",
+        "originator",
+        "owner",
+        "pointOfContact",
+        "principalInvestigator",
+        "processor",
+        "publisher",
+        "resourceProvider",
+        "user",
+        "sponsor",
+        "coAuthor",
+        "collaborator",
+        "editor",
+        "mediator",
+        "rightsHolder",
+        "contributor",
+        "funder",
+        "stakeholder",
+    )
+}
+
+# prefix -> (role, *_type when unset). ACDD: a creator or publisher name is a
+# person unless its type says otherwise. Contributors have no type in ACDD or
+# IOOS; like ERDDAP's ISO writer, their names are taken as organisations.
+_PARTIES = {
+    "creator": ("originator", "person"),
+    "contributor": ("contributor", "institution"),
+    "publisher": ("publisher", "person"),
+}
+_FIELDS = ("name", "type", "institution", "email", "url", "role")
+
+
+def _split(value):
+    return [item.strip() for item in value.split(",")]
+
+
 def cited_parties(attributes):
-    """cited-responsible-party from ACDD global attributes: the creator
-    (originator), contributor and publisher.
+    """cited-responsible-party from the ACDD / IOOS global attributes:
+    ``creator_*`` (originator), ``contributor_*`` and ``publisher_*``, each
+    with ``_name``, ``_type``, ``_institution``, ``_email`` and ``_url``.
 
-    Per ACDD, ``<prefix>_name`` is a person only when ``<prefix>_type`` is
-    "person" (the default); the organisation is ``<prefix>_institution``,
-    else the name of a non-person.
+    A name is a person only when its ``_type`` is "person"; the organisation
+    is ``_institution``, else the name of a non-person. ``contributor_role``
+    gives the role when it is an ISO role code (else "contributor"). IOOS
+    lists several contributors comma-separated: the contributor attributes are
+    split only when ``contributor_role`` has as many items as
+    ``contributor_name``, so names containing a comma stay whole.
     """
-
-    def party(prefix, role):
-        kind = attributes.get(prefix + "_type") or "person"
-        name = attributes.get(prefix + "_name", "")
-        person = name if kind == "person" else ""
-        organisation = attributes.get(prefix + "_institution") or (
-            "" if kind == "person" else name
-        )
-        if not (person or organisation):
-            return None
-        return {
-            "individual-name": person,
-            "organisation-name": organisation,
-            "contact-info_email": attributes.get(prefix + "_email", ""),
-            "contact-info_online-resource": attributes.get(prefix + "_url", ""),
-            "role": [role],
-        }
-
-    parties = [party("creator", "originator"), party("publisher", "publisher")]
-    if attributes.get("contributor_name"):
-        # ACDD gives contributors no type or institution; like ERDDAP's ISO
-        # writer, take the name as the organisation
-        parties.insert(
-            1,
-            {
-                "individual-name": "",
-                "organisation-name": attributes["contributor_name"],
-                "contact-info_email": "",
-                "contact-info_online-resource": "",
-                "role": ["contributor"],
-            },
-        )
-    return [p for p in parties if p]
+    parties = []
+    for prefix, (default_role, default_type) in _PARTIES.items():
+        values = {f: attributes.get("%s_%s" % (prefix, f), "") for f in _FIELDS}
+        count = len(_split(values["name"]))
+        if count > 1 and len(_split(values["role"])) == count:
+            entries = [
+                {
+                    f: (items[i] if len(items) == count else values[f])
+                    for f, items in ((f, _split(values[f])) for f in _FIELDS)
+                }
+                for i in range(count)
+            ]
+        else:
+            entries = [values]
+        for entry in entries:
+            is_person = (entry["type"] or default_type).lower() == "person"
+            person = entry["name"] if is_person else ""
+            organisation = entry["institution"] or ("" if is_person else entry["name"])
+            if not (person or organisation):
+                continue
+            parties.append(
+                {
+                    "individual-name": person,
+                    "organisation-name": organisation,
+                    "contact-info_email": entry["email"],
+                    "contact-info_online-resource": entry["url"],
+                    "role": [_ISO_ROLES.get(entry["role"].lower(), default_role)],
+                }
+            )
+    return parties
 
 
 class ERDDAPHarvester(ISO19115_2Harvester):
