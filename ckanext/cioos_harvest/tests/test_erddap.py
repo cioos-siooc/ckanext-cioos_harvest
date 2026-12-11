@@ -16,7 +16,9 @@ from ckanext.cioos_harvest.harvesters.eov_keywords import eovs_from_standard_nam
 from ckanext.cioos_harvest.harvesters.erddap import (
     ERDDAPHarvester,
     cf_standard_names,
+    cited_parties,
     content_hash,
+    global_attributes,
     restamp,
     stable_content,
 )
@@ -29,6 +31,7 @@ from ckanext.cioos_harvest.tests.test_datastream import (
 
 _FIXTURES_DIR = Path(__file__).parent / "fixtures" / "erddap"
 _XML_DIR = _FIXTURES_DIR / "00-xml"
+_INFO_DIR = _FIXTURES_DIR / "00-info"
 _JSON_DIR = _FIXTURES_DIR / "01-ckan-package"
 
 _RECORD = """<gmi:MI_Metadata xmlns:gmi="http://www.isotc211.org/2005/gmi"
@@ -106,7 +109,7 @@ def test_erddap_url(url):
     assert ERDDAPHarvester.erddap_url(url) == "https://example.org/erddap"
 
 
-def test_public_iso_urls():
+def test_public_datasets():
     session = MagicMock()
     session.get.return_value.text = (
         "datasetID,iso19115\n"
@@ -114,9 +117,9 @@ def test_public_iso_urls():
         "allDatasets,\n"
         "obs_113,https://example.org/erddap/metadata/iso19115/xml/obs_113_iso19115.xml\n"
     )
-    urls = ERDDAPHarvester()._public_iso_urls(session, "https://example.org/erddap")
-    assert urls == {
-        "https://example.org/erddap/metadata/iso19115/xml/obs_113_iso19115.xml"
+    datasets = ERDDAPHarvester()._public_datasets(session, "https://example.org/erddap")
+    assert datasets == {
+        "https://example.org/erddap/metadata/iso19115/xml/obs_113_iso19115.xml": "obs_113"
     }
     assert session.get.call_args.args[0] == (
         "https://example.org/erddap/tabledap/allDatasets.csv"
@@ -124,11 +127,56 @@ def test_public_iso_urls():
     )
 
 
-def test_public_iso_urls_rejects_other_pages():
+def test_public_datasets_rejects_other_pages():
     session = MagicMock()
     session.get.return_value.text = "<html>Error</html>"
     with pytest.raises(ValueError):
-        ERDDAPHarvester()._public_iso_urls(session, "https://example.org/erddap")
+        ERDDAPHarvester()._public_datasets(session, "https://example.org/erddap")
+
+
+def test_cited_parties_follow_acdd():
+    # GLOS: creator_type "institution" with a person's name; the organisation
+    # is creator_institution and the name is not taken as a person
+    attributes = global_attributes(
+        json.loads((_INFO_DIR / "obs_113.json").read_text("utf-8"))
+    )
+    assert cited_parties(attributes) == [
+        {
+            "individual-name": "",
+            "organisation-name": "Chicago Park District",
+            "contact-info_email": "Margaret.Warren@chicagoparkdistrict.com",
+            "contact-info_online-resource": "https://www.chicagoparkdistrict.com/",
+            "role": ["originator"],
+        },
+        {
+            "individual-name": "",
+            "organisation-name": "Chicago Park District",
+            "contact-info_email": "",
+            "contact-info_online-resource": "",
+            "role": ["contributor"],
+        },
+        {
+            "individual-name": "",
+            "organisation-name": "GLOS",
+            "contact-info_email": "info@glos.org",
+            "contact-info_online-resource": "https://glos.org",
+            "role": ["publisher"],
+        },
+    ]
+
+
+def test_cited_parties_person_creator():
+    # creator_type defaults to "person"
+    assert cited_parties({"creator_name": "Jane Doe", "creator_institution": "UQAR"}) == [
+        {
+            "individual-name": "Jane Doe",
+            "organisation-name": "UQAR",
+            "contact-info_email": "",
+            "contact-info_online-resource": "",
+            "role": ["originator"],
+        }
+    ]
+    assert cited_parties({}) == []
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in _XML_DIR.glob("*.xml")))
@@ -144,6 +192,12 @@ def test_package_dict_matches_expected(request, name, app):
     harvester.config = {}
     harvest_object = _make_mock_harvest_object(iso_values["guid"])
     harvest_object.content = xml
+    attributes = global_attributes(
+        json.loads((_INFO_DIR / f"{name}.json").read_text("utf-8"))
+    )
+    harvest_object.extras = [
+        MagicMock(key="erddap_global_attributes", value=json.dumps(attributes))
+    ]
     redis = MagicMock()
     redis.hget.return_value = None
     with (

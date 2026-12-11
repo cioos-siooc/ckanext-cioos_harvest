@@ -25,21 +25,30 @@
   },
   "cited-responsible-party": [
     {
+      "contact-info_email": "Margaret.Warren@chicagoparkdistrict.com",
+      "contact-info_online-resource": "https://www.chicagoparkdistrict.com/",
       "individual-name": "",
-      "organisation-name": "Maggie Warren",
+      "organisation-name": "Chicago Park District",
       "role": [
-        "originator",
-        "originator",
         "originator"
       ]
     },
     {
+      "contact-info_email": "",
+      "contact-info_online-resource": "",
       "individual-name": "",
       "organisation-name": "Chicago Park District",
       "role": [
-        "contributor",
-        "contributor",
         "contributor"
+      ]
+    },
+    {
+      "contact-info_email": "info@glos.org",
+      "contact-info_online-resource": "https://glos.org",
+      "individual-name": "",
+      "organisation-name": "GLOS",
+      "role": [
+        "publisher"
       ]
     }
   ],

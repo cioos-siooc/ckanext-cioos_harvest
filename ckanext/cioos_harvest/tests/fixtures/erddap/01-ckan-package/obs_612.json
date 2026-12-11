@@ -25,15 +25,30 @@
   },
   "cited-responsible-party": [
     {
+      "contact-info_email": "WQMSINFO@ec.gc.ca",
+      "contact-info_online-resource": "https://www.canada.ca/en/environment-climate-change.html",
+      "individual-name": "",
+      "organisation-name": "Environment and Climate Change Canada",
+      "role": [
+        "originator"
+      ]
+    },
+    {
+      "contact-info_email": "",
+      "contact-info_online-resource": "",
       "individual-name": "",
       "organisation-name": "ECCC-WQMSD",
       "role": [
-        "originator",
-        "contributor",
-        "originator",
-        "contributor",
-        "originator",
         "contributor"
+      ]
+    },
+    {
+      "contact-info_email": "info@glos.org",
+      "contact-info_online-resource": "https://glos.org",
+      "individual-name": "",
+      "organisation-name": "GLOS",
+      "role": [
+        "publisher"
       ]
     }
   ],

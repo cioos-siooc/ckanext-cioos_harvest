@@ -15,11 +15,17 @@ ckanext-spatial's metadata-date check lets them through.
 EOVs come from the record's CF standard names (cioos-commons
 eovs/standard_names.json); that keyword block lists the dataset's variables,
 so it is not copied to the keywords.
+
+The cited contacts come from the dataset's ACDD global attributes
+(``info/<datasetID>/index.json``, fetched for queued records only) rather
+than the ISO record: ERDDAP writes ``creator_name`` as the organisation when
+``creator_type`` is not "person", and leaves ``creator_institution`` out.
 """
 
 import csv
 import hashlib
 import io
+import json
 import logging
 import re
 from datetime import UTC, datetime
@@ -48,6 +54,7 @@ _DATESTAMP = re.compile(
     r"<gmd:dateStamp>\s*<gco:(Date|DateTime)>([^<]*)</gco:\1>\s*</gmd:dateStamp>"
 )
 _CONTENT_HASH = "erddap_content_hash"
+_GLOBAL_ATTRIBUTES = "erddap_global_attributes"
 
 
 def stable_content(xml):
@@ -85,6 +92,58 @@ def cf_standard_names(xml):
     )
 
 
+def global_attributes(info):
+    """NC_GLOBAL attributes of an ERDDAP ``info/<datasetID>/index.json``."""
+    return {
+        name: value
+        for kind, variable, name, _, value in info["table"]["rows"]
+        if kind == "attribute" and variable == "NC_GLOBAL"
+    }
+
+
+def cited_parties(attributes):
+    """cited-responsible-party from ACDD global attributes: the creator
+    (originator), contributor and publisher.
+
+    Per ACDD, ``<prefix>_name`` is a person only when ``<prefix>_type`` is
+    "person" (the default); the organisation is ``<prefix>_institution``,
+    else the name of a non-person.
+    """
+
+    def party(prefix, role):
+        kind = attributes.get(prefix + "_type") or "person"
+        name = attributes.get(prefix + "_name", "")
+        person = name if kind == "person" else ""
+        organisation = attributes.get(prefix + "_institution") or (
+            "" if kind == "person" else name
+        )
+        if not (person or organisation):
+            return None
+        return {
+            "individual-name": person,
+            "organisation-name": organisation,
+            "contact-info_email": attributes.get(prefix + "_email", ""),
+            "contact-info_online-resource": attributes.get(prefix + "_url", ""),
+            "role": [role],
+        }
+
+    parties = [party("creator", "originator"), party("publisher", "publisher")]
+    if attributes.get("contributor_name"):
+        # ACDD gives contributors no type or institution; like ERDDAP's ISO
+        # writer, take the name as the organisation
+        parties.insert(
+            1,
+            {
+                "individual-name": "",
+                "organisation-name": attributes["contributor_name"],
+                "contact-info_email": "",
+                "contact-info_online-resource": "",
+                "role": ["contributor"],
+            },
+        )
+    return [p for p in parties if p]
+
+
 class ERDDAPHarvester(ISO19115_2Harvester):
     implements(IHarvester)
 
@@ -113,8 +172,8 @@ class ERDDAPHarvester(ISO19115_2Harvester):
         response.raise_for_status()
         return response.text
 
-    def _public_iso_urls(self, session, erddap):
-        """ISO record URLs of the server's public datasets."""
+    def _public_datasets(self, session, erddap):
+        """{ISO record URL: datasetID} of the server's public datasets."""
         text = self._get(
             session,
             erddap
@@ -124,7 +183,16 @@ class ERDDAPHarvester(ISO19115_2Harvester):
         if not rows or rows[0][:2] != ["datasetID", "iso19115"]:
             raise ValueError("not an ERDDAP allDatasets table")
         # rows[1] holds the units; allDatasets lists itself, without ISO record
-        return {iso for _, iso, *_ in rows[2:] if iso}
+        return {iso: dataset_id for dataset_id, iso, *_ in rows[2:] if iso}
+
+    def _global_attributes(self, session, erddap, dataset_id):
+        """The dataset's NC_GLOBAL attributes, or None if ERDDAP fails."""
+        url = "%s/info/%s/index.json" % (erddap, dataset_id)
+        try:
+            return global_attributes(json.loads(self._get(session, url)))
+        except (requests.RequestException, ValueError, KeyError) as err:
+            log.warning("Could not read %s, using the ISO contacts: %r", url, err)
+            return None
 
     # ------------------------------------------------------------------
     # Gather stage
@@ -137,7 +205,7 @@ class ERDDAPHarvester(ISO19115_2Harvester):
         session = requests.Session()
 
         try:
-            remote = self._public_iso_urls(session, erddap)
+            remote = self._public_datasets(session, erddap)
         except (requests.RequestException, ValueError, csv.Error) as err:
             self._save_gather_error(
                 "Could not list the datasets of %s: %r" % (erddap, err), harvest_job
@@ -169,7 +237,7 @@ class ERDDAPHarvester(ISO19115_2Harvester):
         seen_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         ids = []
         new = changed = 0
-        for url in remote:
+        for url, dataset_id in remote.items():
             try:
                 content = _XML_DECLARATION.sub("", self._get(session, url))
             except requests.RequestException as err:
@@ -186,17 +254,23 @@ class ERDDAPHarvester(ISO19115_2Harvester):
             if sha == old_sha:
                 continue
             status = "change" if package_id else "new"
+            extras = [
+                HOExtra(key="status", value=status),
+                HOExtra(key="waf_location", value=url),
+                HOExtra(key="waf_modified_date", value=seen_at),
+                HOExtra(key=_CONTENT_HASH, value=sha),
+            ]
+            attributes = self._global_attributes(session, erddap, dataset_id)
+            if attributes is not None:
+                extras.append(
+                    HOExtra(key=_GLOBAL_ATTRIBUTES, value=json.dumps(attributes))
+                )
             obj = HarvestObject(
                 job=harvest_job,
                 guid=guid,
                 package_id=package_id,
                 content=restamp(content, seen_at),
-                extras=[
-                    HOExtra(key="status", value=status),
-                    HOExtra(key="waf_location", value=url),
-                    HOExtra(key="waf_modified_date", value=seen_at),
-                    HOExtra(key=_CONTENT_HASH, value=sha),
-                ],
+                extras=extras,
             )
             obj.save()
             ids.append(obj.id)
@@ -245,6 +319,10 @@ class ERDDAPHarvester(ISO19115_2Harvester):
                 if item.get("keyword") != standard_names
             ]
         iso_values["eov"] = eovs_from_standard_names(standard_names)
+        attributes = self._get_object_extra(harvest_object, _GLOBAL_ATTRIBUTES)
+        parties = cited_parties(json.loads(attributes)) if attributes else []
+        if parties:
+            iso_values["cited-responsible-party"] = parties
         package_dict = super().get_package_dict(iso_values, harvest_object)
         # ERDDAP repeats the dataset's infoUrl in every contact
         unique = {}
