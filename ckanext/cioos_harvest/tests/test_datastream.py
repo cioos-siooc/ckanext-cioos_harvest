@@ -35,6 +35,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ckanext.cioos_harvest.harvesters.iso19115_2 import ISO19115_2Harvester
 from ckanext.cioos_harvest.harvesters.waf_datastream import DatastreamSitemapHarvester
 
 log = logging.getLogger(__name__)
@@ -283,7 +284,7 @@ class TestDatastreamHarvester:
 
         with (
             patch(
-                "ckanext.cioos_harvest.harvesters.waf_datastream.get_connection_redis",
+                "ckanext.cioos_harvest.harvesters.iso19115_2.get_connection_redis",
                 return_value=mock_redis,
             ),
             patch.object(
@@ -336,8 +337,8 @@ def test_translate_string_backs_off_after_rate_limit(monkeypatch):
     harvester = DatastreamSitemapHarvester()
     client = MagicMock()
     client.chat.side_effect = _RateLimited()
-    monkeypatch.setattr(DatastreamSitemapHarvester, "_cohere_client", client)
-    monkeypatch.setattr(DatastreamSitemapHarvester, "_cohere_rate_limited_until", 0.0)
+    monkeypatch.setattr(ISO19115_2Harvester, "_cohere_client", client)
+    monkeypatch.setattr(ISO19115_2Harvester, "_cohere_rate_limited_until", 0.0)
     redis_conn = MagicMock()
     redis_conn.hget.return_value = None
 
@@ -345,6 +346,6 @@ def test_translate_string_backs_off_after_rate_limit(monkeypatch):
     assert harvester.translate_string(redis_conn, "second") is None
     assert client.chat.call_count == 1
 
-    monkeypatch.setattr(DatastreamSitemapHarvester, "_cohere_rate_limited_until", 0.0)
+    monkeypatch.setattr(ISO19115_2Harvester, "_cohere_rate_limited_until", 0.0)
     harvester.translate_string(redis_conn, "third")
     assert client.chat.call_count == 2
