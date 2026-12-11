@@ -115,6 +115,27 @@ flowchart LR
 3. **import_stage** — Parses the content and creates/updates the
    CKAN package via `package_create` or `package_update`.
 
+### Shared records
+
+When several harvest sources of one catalogue supply the same record, it
+becomes **one** dataset (`harvesters/shared_records.py`). Copies match on the
+package id, then the name (except for `ckan_schema` sources, whose names are
+arbitrary slugs), then the DOI. Each source keeps its own current harvest
+object pointing at the dataset.
+
+The dataset carries the metadata of the **primary** source: the highest
+`priority`, then the source reading the record at its origin (a WAF, CSW or
+DataStream document, or a CKAN copy whose `included_in_data_catalogue` names
+only that CKAN), then the older source. `included_in_data_catalogue` lists the
+primary's catalogues, then every other source supplying the record, then this
+site. A source that drops the record only removes its catalogue entry; the
+dataset is deleted when the last source drops it.
+
+This relies on `ckan/patches/ckanext-spatial/05_per_source_harvest_objects.patch`
+in cioos-ckan-docker-base, which makes ckanext-spatial track current harvest
+objects per source. For the CKAN harvesters, `SharedRecordsMixin` restores the
+other sources' current objects that ckanext-harvest unflags after an update.
+
 ## File Structure
 
 ```
@@ -124,6 +145,7 @@ ckanext/cioos_harvest/
     __init__.py              # Re-exports all harvester classes
     base.py                  # Shared utilities, exceptions, singleton pattern
     field_handlers.py        # Unified fluent/composite/scheming field handlers
+    shared_records.py        # One dataset per record supplied by several sources
     waf.py                   # WAFHarvesterISO19115_3 (ISO 19115-3 WAF)
     waf_datastream.py        # DatastreamSitemapHarvester (DataStream ISO 19115-2)
     ckan_cioos.py            # CIOOSCKANHarvester (CKAN-to-CKAN)
@@ -177,9 +199,13 @@ configuration field. All fields are optional.
   "url_read_timeout": 500,
   "clean_tags": false,
   "organization_mapping": {},
-  "data_catalogue_source": []
+  "data_catalogue_source": [],
+  "priority": 0
 }
 ```
+
+`priority` (integer, default 0) decides which source's metadata a shared
+record carries; see [Shared records](#shared-records).
 
 **CIOOSCKANHarvester additional options:**
 

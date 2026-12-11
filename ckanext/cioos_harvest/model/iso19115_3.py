@@ -738,7 +738,7 @@ def _parse_lineage(el, default_lang):
 _DOI_RE = re.compile(r"^10\.\d{4,9}/[-._;()/:A-Z0-9]+$", re.IGNORECASE)
 
 
-def _doi_from_identifiers(identifiers):
+def doi_from_identifiers(identifiers):
     """Return the first DOI found among resource identifiers, without its resolver prefix."""
     for identifier in identifiers or []:
         code = identifier if isinstance(identifier, str) else identifier.get("code") or ""
@@ -846,7 +846,7 @@ def _infer_citation(values):
     if not all_langs:
         all_langs = {default_lang}
 
-    doi = _doi_from_identifiers(values.get("unique-resource-identifier-full"))
+    doi = doi_from_identifiers(values.get("unique-resource-identifier-full"))
 
     citation = {}
     for lang in sorted(all_langs):

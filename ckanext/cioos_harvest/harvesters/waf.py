@@ -24,6 +24,7 @@ from ckanext.cioos_harvest.harvesters.field_handlers import (
     handle_fluent_field,
     handle_scheming_field,
 )
+from ckanext.cioos_harvest.harvesters.shared_records import release_spatial_delete
 from ckanext.cioos_harvest.model.iso19115_3 import ISODocument
 from ckanext.harvest.interfaces import IHarvester
 from ckanext.spatial.harvesters.waf import WAFHarvester
@@ -100,6 +101,8 @@ class WAFHarvesterISO19115_3(WAFHarvester, SingletonPlugin):
 
     def import_stage(self, harvest_object):
         """Monkey-patch spatial_base.ISODocument, run the base import, then restore."""
+        if release_spatial_delete(self, harvest_object):
+            return True
         original_document = self._get_object_extra(harvest_object, "original_document")
         content = original_document or harvest_object.content or ""
 
