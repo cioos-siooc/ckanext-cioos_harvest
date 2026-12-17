@@ -1,7 +1,7 @@
 # ckanext-cioos_harvest
 
 This is the CIOOS-SIOOC plugin to modifie the behaviour of the spatial harvester
-extension. It's primary purpose is to mosify the dataset package data during
+extension. It's primary purpose is to modify the dataset package data during
 spatial harvest so that it will work with the scheming, composit, repeating,
 and fluent extensions.
 
